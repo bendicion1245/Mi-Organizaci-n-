@@ -393,6 +393,7 @@ input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; 
 
     <!-- RESUMEN DEL MES -->
     <div class="tarjeta">
+      <p style="font-size:13px; color:var(--text-secondary); line-height:1.5; margin-bottom:12px;">ℹ️ Nocturnidad (Ley 19.313): para cobrar el recargo (mínimo 20%) hay que trabajar MÁS de 5 horas consecutivas entre las 22:00 y las 06:00, salvo laudo o convenio más favorable. Horas extra (Ley 15.996): la ley fija 100% de recargo en días hábiles y 150% en descanso o feriado no laborable.</p>
       <div class="resumen-grid">
         <div class="resumen-item diurna">
           <div class="valor" id="res-diurnas">0.00</div>
@@ -401,6 +402,10 @@ input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; 
         <div class="resumen-item nocturna">
           <div class="valor" id="res-nocturnas">0.00</div>
           <div class="etiqueta">Horas nocturnas</div>
+        </div>
+        <div class="resumen-item">
+          <div class="valor" id="res-extras">0.00</div>
+          <div class="etiqueta">Horas extra</div>
         </div>
         <div class="resumen-item total">
           <div class="valor" id="res-total">0.00</div>
@@ -471,6 +476,8 @@ input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; 
     <div style="font-size:12.5px; color:var(--text-secondary); text-align:right; margin:-4px 0 10px;">
       <span id="liq-calc-totales">0.00 × $0.00 = $0.00</span>
     </div>
+    <div class="liq-linea"><span>Horas extra (incluidas en el total)</span><span class="val" id="liq-calc-extras">0.00</span></div>
+    <div class="liq-linea"><span>Feriados trabajados (doble paga)</span><span class="val" id="liq-calc-feriados">0.00</span></div>
     <div class="liq-linea"><span>Horas nocturnas (diferencia)</span><span class="val" id="liq-h-nocturnas">0.00</span></div>
     <div style="font-size:12.5px; color:var(--text-secondary); text-align:right; margin:-4px 0 10px;">
       <span id="liq-calc-nocturnas">0.00 × $0.00 = $0.00</span>
@@ -518,6 +525,19 @@ input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; 
     <div class="campo">
       <label>Nombre del funcionario</label>
       <input type="text" id="in-nombre">
+    </div>
+
+    <div class="campo">
+      <label>Horas de la jornada normal</label>
+      <input type="number" id="in-jornada" min="1" max="24" step="0.5" inputmode="decimal">
+    </div>
+    <div class="campo">
+      <label>Recargo horas extra (%): 0 = pago normal</label>
+      <input type="number" id="in-recargo-extra" min="0" step="1" inputmode="numeric">
+    </div>
+
+    <div class="campo">
+      <label><input type="checkbox" id="in-noche-primera" style="width:auto"> Mi laudo paga nocturnidad desde la primera hora</label>
     </div>
 
     <div class="campo">
@@ -648,7 +668,7 @@ input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; 
    Todos los datos se guardan en localStorage del dispositivo.
    ========================================================= */
 
-const APP_VERSION = '2.9.6';
+const APP_VERSION = '2.11.0';
 document.getElementById('lbl-version').textContent = 'v' + APP_VERSION;
 document.getElementById('footer-version').textContent = 'Mi Organización · v' + APP_VERSION + ' · Datos guardados en este dispositivo · Turnos futuros sincronizados para detectar relevos';
 
@@ -658,6 +678,22 @@ const CLAVE_MESES  = 'miorg_meses';
 
 /* ---------- ESTADO EN MEMORIA ---------- */
 let configuracion = cargarConfiguracion();
+const chkNoche = document.getElementById('in-noche-primera');
+chkNoche.checked = !!configuracion.nocheDesdePrimera;
+[['in-jornada','jornada',8],['in-recargo-extra','recargoExtra',0]].forEach(([id,k,def])=>{
+  const el = document.getElementById(id);
+  el.value = configuracion[k];
+  el.addEventListener('change', ()=>{
+    configuracion[k] = parseFloat(el.value) || def;
+    guardarConfiguracion();
+    renderPlanilla();
+  });
+});
+chkNoche.addEventListener('change', ()=>{
+  configuracion.nocheDesdePrimera = chkNoche.checked;
+  guardarConfiguracion();
+  renderPlanilla();
+});
 let mesesData = cargarMeses();
 let fechaVista = new Date(); // mes que se está mostrando actualmente
 fechaVista.setDate(1);
@@ -673,6 +709,9 @@ function configPorDefecto(){
     valorHoraNocturna: 0,
     nocheInicio: '22:00',
     nocheFin: '06:00',
+    nocheDesdePrimera: false,
+    jornada: 8,
+    recargoExtra: 0,
     tema: 'claro',
     pinActivo: false,
     pinHash: null
@@ -769,7 +808,9 @@ function calcularHoras(entrada, salida, nocheInicio, nocheFin){
   // Si no llega a 5 horas, ese tramo NO cuenta como nocturno: se suma
   // como diurno junto con el resto del turno.
   let minutosNoche, minutosDia;
-  if(minutosEnVentanaNocturna >= UMBRAL_NOCTURNAS_MIN){
+  // Ley 19.313: MÁS de 5 horas. Con laudo más favorable: desde el primer minuto.
+  const cumple = configuracion.nocheDesdePrimera ? minutosEnVentanaNocturna > 0 : minutosEnVentanaNocturna > UMBRAL_NOCTURNAS_MIN;
+  if(cumple){
     minutosNoche = minutosEnVentanaNocturna;
     minutosDia = totalMin - minutosEnVentanaNocturna;
   }else{
@@ -1349,7 +1390,7 @@ function renderPlanilla(){
   const hoy = new Date();
   const esMesActual = hoy.getFullYear()===fechaVista.getFullYear() && hoy.getMonth()===fechaVista.getMonth();
 
-  let sumaDiurnas=0, sumaNocturnas=0, sumaTotal=0;
+  let sumaDiurnas=0, sumaNocturnas=0, sumaTotal=0, sumaExtras=0;
 
   for(let dia=1; dia<=totalDias; dia++){
     const fechaDia = new Date(fechaVista.getFullYear(), fechaVista.getMonth(), dia);
@@ -1361,6 +1402,7 @@ function renderPlanilla(){
     sumaDiurnas += calc.diurnas;
     sumaNocturnas += calc.nocturnas;
     sumaTotal += calc.total;
+    sumaExtras += horasExtra(calc);
 
     const esLibre = !!reg.libre;
 
@@ -1412,6 +1454,7 @@ function renderPlanilla(){
         </div>
         <div class="dia-header-derecha">
           <button type="button" class="btn-libre ${esLibre?'activo':''}" data-dia="${dia}" data-accion="toggle-libre">${esLibre ? '✓ Libre' : 'Marcar libre'}</button>
+          <button type="button" class="btn-libre ${esFeriado(claveMes(fechaVista), dia, reg)?'activo':''}" data-dia="${dia}" data-accion="toggle-feriado">${esFeriado(claveMes(fechaVista), dia, reg) ? '★ Feriado' : 'Marcar feriado'}</button>
           <div class="dia-total-badge ${esLibre?'badge-libre':''}">${esLibre ? 'LIBRE' : fmtHoras(calc.total)+' hs'}</div>
         </div>
       </div>
@@ -1433,6 +1476,7 @@ function renderPlanilla(){
       <div class="dia-desglose">
         <div class="item diurna"><span class="etq">Diurnas</span><span class="num">${fmtHoras(calc.diurnas)}</span></div>
         <div class="item nocturna"><span class="etq">Nocturnas</span><span class="num">${fmtHoras(calc.nocturnas)}</span></div>
+        <div class="item"><span class="etq">Extras</span><span class="num">${fmtHoras(horasExtra(calc))}</span></div>
       </div>
       <div class="dia-relevo" id="relevo-${dia}"></div>
       `}
@@ -1448,6 +1492,7 @@ function renderPlanilla(){
 
   document.getElementById('res-diurnas').textContent = fmtHoras(sumaDiurnas);
   document.getElementById('res-nocturnas').textContent = fmtHoras(sumaNocturnas);
+  document.getElementById('res-extras').textContent = fmtHoras(sumaExtras);
   document.getElementById('res-total').textContent = fmtHoras(sumaTotal);
 
   document.getElementById('lbl-mes-actual').textContent = NOMBRES_MES[fechaVista.getMonth()] + ' de ' + fechaVista.getFullYear();
@@ -1480,6 +1525,18 @@ document.addEventListener('click', function(e){
   const datosMes = obtenerDatosMes(clave);
   if(!datosMes.registros[dia]) datosMes.registros[dia] = {entrada:'', salida:'', obs:'', libre:false, puesto:''};
   datosMes.registros[dia].libre = !datosMes.registros[dia].libre;
+  guardarMeses();
+  renderPlanilla();
+});
+
+document.addEventListener('click', function(e){
+  const btn = e.target.closest('[data-accion="toggle-feriado"]');
+  if(!btn) return;
+  const dia = btn.dataset.dia;
+  const clave = claveMes(fechaVista);
+  const datosMes = obtenerDatosMes(clave);
+  if(!datosMes.registros[dia]) datosMes.registros[dia] = {entrada:'', salida:'', obs:'', libre:false, puesto:'', turnosExtra:[]};
+  datosMes.registros[dia].feriado = !esFeriado(clave, dia, datosMes.registros[dia]);
   guardarMeses();
   renderPlanilla();
 });
@@ -1555,7 +1612,7 @@ function generarTextoResumenHoras(){
     sumaTotal += calcDia.total;
 
     const fechaDia = new Date(fechaVista.getFullYear(), fechaVista.getMonth(), dia);
-    const etiquetaFecha = String(dia).padStart(2,'0') + '/' + String(fechaVista.getMonth()+1).padStart(2,'0') + ' (' + NOMBRES_DIA[fechaDia.getDay()] + ')';
+    const etiquetaFecha = String(dia).padStart(2,'0') + '/' + String(fechaVista.getMonth()+1).padStart(2,'0') + ' (' + NOMBRES_DIA[fechaDia.getDay()] + ')' + (esFeriado(claveMes(fechaVista), dia, reg) ? ' FERIADO' : '');
 
     if(reg.libre){
       diasLibres++;
@@ -1593,6 +1650,7 @@ function generarTextoResumenHoras(){
   texto += 'Días libres: ' + diasLibres + '\n\n';
   texto += 'Total horas diurnas: ' + fmtHoras(sumaDiurnas) + '\n';
   texto += 'Total horas nocturnas: ' + fmtHoras(sumaNocturnas) + '\n';
+  texto += 'Horas extra (incluidas en el total): ' + fmtHoras(calcularBrutoMes(claveMes(fechaVista)).extras) + '\n';
   texto += 'TOTAL GENERAL DE HORAS: ' + fmtHoras(sumaTotal) + '\n\n';
   texto += 'Planilla de horas trabajadas, sujeta a revisión y aprobación de Gerencia.\n';
 
@@ -1646,14 +1704,14 @@ function armarDatosPlanilla(){
 
   let filasHtml = '';
   let filasPdf = [];
-  let sumaDiurnas=0, sumaNocturnas=0, sumaTotal=0;
+  let sumaDiurnas=0, sumaNocturnas=0, sumaTotal=0, sumaExtras=0;
 
   for(let dia=1; dia<=totalDias; dia++){
     const reg = datosMes.registros[dia] || {entrada:'', salida:'', obs:'', libre:false, puesto:'', turnosExtra:[]};
     const calcDia = calcularHorasDia(reg, configuracion); // incluye turnos extra, para el total del mes
     sumaDiurnas += calcDia.diurnas; sumaNocturnas += calcDia.nocturnas; sumaTotal += calcDia.total;
     const fechaDia = new Date(fechaVista.getFullYear(), fechaVista.getMonth(), dia);
-    const etiquetaFecha = String(dia).padStart(2,'0') + '/' + String(fechaVista.getMonth()+1).padStart(2,'0') + ' (' + NOMBRES_DIA[fechaDia.getDay()] + ')';
+    const etiquetaFecha = String(dia).padStart(2,'0') + '/' + String(fechaVista.getMonth()+1).padStart(2,'0') + ' (' + NOMBRES_DIA[fechaDia.getDay()] + ')' + (esFeriado(claveMes(fechaVista), dia, reg) ? ' FERIADO' : '');
 
     if(reg.libre){
       filasHtml += `<tr>
@@ -1712,6 +1770,7 @@ document.getElementById('btn-imprimir').addEventListener('click', ()=>{
   document.getElementById('imp-totales').innerHTML = `
     <div><strong>Total horas diurnas:</strong> ${fmtHoras(d.sumaDiurnas)}</div>
     <div><strong>Total horas nocturnas:</strong> ${fmtHoras(d.sumaNocturnas)}</div>
+    <div><strong>Horas extra (incluidas):</strong> ${fmtHoras(calcularBrutoMes(claveMes(fechaVista)).extras)}</div>
     <div><strong>Total general de horas:</strong> ${fmtHoras(d.sumaTotal)}</div>
     <div style="margin-top:12px; font-size:10.5px; font-style:italic;">Planilla de horas trabajadas, sujeta a revisión y aprobación de Gerencia.</div>
   `;
@@ -1752,10 +1811,12 @@ document.getElementById('btn-pdf').addEventListener('click', async ()=>{
   doc.text('Total horas nocturnas: ' + fmtHoras(d.sumaNocturnas), 40, finalY+16);
   doc.setFont(undefined,'bold');
   doc.text('Total general de horas: ' + fmtHoras(d.sumaTotal), 40, finalY+32);
+  doc.setFont(undefined,'normal');
+  doc.text('Horas extra (incluidas en el total): ' + fmtHoras(calcularBrutoMes(claveMes(fechaVista)).extras), 40, finalY+48);
   doc.setFont(undefined,'italic'); doc.setFontSize(8.5);
-  doc.text('Planilla de horas trabajadas, sujeta a revisión y aprobación de Gerencia.', 40, finalY+52);
+  doc.text('Planilla de horas trabajadas, sujeta a revisión y aprobación de Gerencia.', 40, finalY+66);
   doc.setFont(undefined,'normal'); doc.setFontSize(8);
-  doc.text('Fecha de generación: ' + new Date().toLocaleString('es-UY'), 40, finalY+68);
+  doc.text('Fecha de generación: ' + new Date().toLocaleString('es-UY'), 40, finalY+80);
 
   const nombreArchivo = 'planilla-' + d.nombreMes.replace(/\s+/g,'-').toLowerCase() + '.pdf';
   const blob = doc.output('blob');
@@ -1777,21 +1838,40 @@ document.getElementById('btn-pdf').addEventListener('click', async ()=>{
 /* =========================================================
    LIQUIDACIÓN
    ========================================================= */
+// Feriados pagos (Ley 12.590). Cada día se puede marcar o desmarcar a mano.
+const FERIADOS_PAGOS = ['01-01','05-01','07-18','08-25','12-25'];
+function esFeriado(clave, dia, reg){
+  if(reg && typeof reg.feriado === 'boolean') return reg.feriado;
+  return FERIADOS_PAGOS.includes(clave.slice(5,7)+'-'+String(dia).padStart(2,'0'));
+}
+// Si no se cargó un valor nocturno, se usa el mínimo legal: 20% del valor hora.
+function difNocturna(){
+  return configuracion.valorHoraNocturna || configuracion.valorHoraDiurna * 0.2;
+}
+
+// Extras: lo que pasa de la jornada en el día (sumando todos los turnos).
+function horasExtra(calc){ return Math.max(0, calc.total - (configuracion.jornada || 8)); }
+
 function calcularBrutoMes(clave){
   const datosMes = obtenerDatosMes(clave);
   const totalDias = diasEnMes(new Date(clave+'-01T00:00:00'));
-  let diurnas=0, nocturnas=0;
+  let diurnas=0, nocturnas=0, hFeriado=0, nFeriado=0, extras=0;
   for(let dia=1; dia<=totalDias; dia++){
     const reg = datosMes.registros[dia] || {libre:false};
     const calc = calcularHorasDia(reg, configuracion);
     diurnas += calc.diurnas; nocturnas += calc.nocturnas;
+    extras += horasExtra(calc);
+    if(esFeriado(clave, dia, reg)){ hFeriado += calc.total; nFeriado += calc.nocturnas; }
   }
   // El valor hora (antes "diurna") se paga sobre TODAS las horas trabajadas.
   // El valor nocturno ahora es solo la DIFERENCIA adicional que se suma
   // por cada hora nocturna, no una tarifa completa aparte.
   const totalHoras = diurnas + nocturnas;
-  const bruto = totalHoras*configuracion.valorHoraDiurna + nocturnas*configuracion.valorHoraNocturna;
-  return { diurnas, nocturnas, totalHoras, bruto };
+  // Feriado pago trabajado: doble paga (se suma otra vez lo trabajado).
+  const montoFeriado = hFeriado*configuracion.valorHoraDiurna + nFeriado*difNocturna();
+  const bruto = totalHoras*configuracion.valorHoraDiurna + nocturnas*difNocturna() + montoFeriado
+    + extras*configuracion.valorHoraDiurna*(configuracion.recargoExtra/100);
+  return { extras, diurnas, nocturnas, totalHoras, hFeriado, montoFeriado, bruto };
 }
 
 function renderLiquidacion(){
@@ -1807,18 +1887,23 @@ function renderLiquidacion(){
 
   recalcularLiquidacion();
 
-  // Aguinaldo: se muestra en junio (semestre ene-jun) y diciembre (semestre jul-dic)
+  // Aguinaldo (Ley 12.840): dic–may se cobra en junio; jun–nov en diciembre.
   const mes = fechaVista.getMonth(); // 0=enero
   const box = document.getElementById('box-aguinaldo');
-  if(mes===5 || mes===11){
+  if(mes===4 || mes===5 || mes===10 || mes===11){
     box.classList.remove('oculto');
     const anio = fechaVista.getFullYear();
-    let mesesSemestre, etiqueta;
-    if(mes===5){ mesesSemestre=[0,1,2,3,4,5]; etiqueta='1.er semestre ' + anio + ' (ene–jun)'; }
-    else{ mesesSemestre=[6,7,8,9,10,11]; etiqueta='2.º semestre ' + anio + ' (jul–dic)'; }
+    let periodo, etiqueta;
+    if(mes<=5){
+      periodo=[[anio-1,12],[anio,1],[anio,2],[anio,3],[anio,4],[anio,5]];
+      etiqueta='cobro junio ' + anio + ' (1 dic ' + (anio-1) + ' – 31 may)';
+    }else{
+      periodo=[6,7,8,9,10,11].map(m=>[anio,m]);
+      etiqueta='cobro diciembre ' + anio + ' (1 jun – 30 nov)';
+    }
     let sumaBrutoSemestre = 0;
-    mesesSemestre.forEach(m=>{
-      const c = anio + '-' + String(m+1).padStart(2,'0');
+    periodo.forEach(([a,m])=>{
+      const c = a + '-' + String(m).padStart(2,'0');
       sumaBrutoSemestre += calcularBrutoMes(c).bruto;
     });
     const aguinaldo = sumaBrutoSemestre/12;
@@ -1831,16 +1916,18 @@ function renderLiquidacion(){
 
 function recalcularLiquidacion(){
   const clave = claveMes(fechaVista);
-  const { totalHoras, nocturnas, bruto } = calcularBrutoMes(clave);
+  const { totalHoras, nocturnas, hFeriado, montoFeriado, extras, bruto } = calcularBrutoMes(clave);
+  document.getElementById('liq-calc-extras').textContent = fmtHoras(extras) + ' hs (recargo ' + configuracion.recargoExtra + '%: +' + fmtDinero(extras*configuracion.valorHoraDiurna*configuracion.recargoExtra/100) + ')';
+  document.getElementById('liq-calc-feriados').textContent = fmtHoras(hFeriado) + ' hs = +' + fmtDinero(montoFeriado);
 
   document.getElementById('liq-h-totales').textContent = fmtHoras(totalHoras);
   document.getElementById('liq-h-nocturnas').textContent = fmtHoras(nocturnas);
   document.getElementById('liq-bruto').textContent = fmtDinero(bruto);
 
   const montoTotales = totalHoras * configuracion.valorHoraDiurna;
-  const montoNocturnas = nocturnas * configuracion.valorHoraNocturna;
+  const montoNocturnas = nocturnas * difNocturna();
   document.getElementById('liq-calc-totales').textContent = fmtHoras(totalHoras) + ' × ' + fmtDinero(configuracion.valorHoraDiurna) + ' = ' + fmtDinero(montoTotales);
-  document.getElementById('liq-calc-nocturnas').textContent = fmtHoras(nocturnas) + ' × ' + fmtDinero(configuracion.valorHoraNocturna) + ' = ' + fmtDinero(montoNocturnas);
+  document.getElementById('liq-calc-nocturnas').textContent = fmtHoras(nocturnas) + ' × ' + fmtDinero(difNocturna()) + ' = ' + fmtDinero(montoNocturnas);
 
   const descanso = parseFloat(document.getElementById('in-descanso').value)||0;
   const vale = parseFloat(document.getElementById('in-vale').value)||0;
