@@ -13,7 +13,7 @@
    y reinstalar la PWA.
    ========================================================= */
 
-const CACHE_NAME = 'miorg-v2.9.6';
+const CACHE_NAME = 'miorg-v2.11.0';
 
 const ARCHIVOS_CACHE = [
   './',
